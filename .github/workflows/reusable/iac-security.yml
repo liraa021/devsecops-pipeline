@@ -1,0 +1,106 @@
+name: IaC Security (Checkov + tfsec + KICS)
+
+on:
+  workflow_call:
+    inputs:
+      framework:
+        description: 'IaC framework (terraform, cloudformation, kubernetes, helm, arm, dockerfile)'
+        type: string
+        required: false
+        default: 'terraform'
+      path:
+        description: 'Path to scan'
+        type: string
+        required: false
+        default: '.'
+      skip-checks:
+        description: 'Comma-separated check IDs to skip'
+        type: string
+        required: false
+        default: ''
+      fail-threshold:
+        description: 'Fail threshold (LOW, MEDIUM, HIGH, CRITICAL)'
+        type: string
+        required: false
+        default: 'HIGH'
+
+jobs:
+  checkov:
+    name: Checkov
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: ${{ inputs.path }}
+          framework: ${{ inputs.framework }}
+          skip_check: ${{ inputs.skip-checks }}
+          output_format: sarif
+          output_file_path: checkov.sarif
+          quiet: true
+          fail_on: ${{ inputs.fail-threshold }}
+
+      - name: Upload Checkov SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: checkov.sarif
+          category: checkov
+
+  tfsec:
+    name: tfsec
+    runs-on: ubuntu-latest
+    if: inputs.framework == 'terraform'
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run tfsec
+        uses: aquasecurity/tfsec-action@v1
+        with:
+          soft_fail: false
+          sarif_file: tfsec.sarif
+
+      - name: Upload tfsec SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: tfsec.sarif
+          category: tfsec
+
+  kics:
+    name: KICS
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run KICS
+        uses: checkmarx/kics-action@v1
+        with:
+          path: ${{ inputs.path }}
+          output_format: sarif
+          output_path: kics.sarif
+          severity: ${{ inputs.fail-threshold }}
+
+      - name: Upload KICS SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: kics.sarif
+          category: kics

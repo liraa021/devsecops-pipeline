@@ -1,0 +1,41 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":enableVulnerabilityAlerts"
+  ],
+  "packageRules": [
+    {
+      "description": "GitHub Actions - pin to SHA, update weekly",
+      "matchManagers": ["github-actions"],
+      "schedule": ["after 10pm on sunday"],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "Security tools - keep updated",
+      "matchPackageNames": ["semgrep", "checkov", "tfsec", "kics", "trivy", "syft", "grype", "cosign", "kyverno", "opa", "zaproxy"],
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Docker base images for security tools",
+      "matchManagers": ["dockerfile"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["alpine", "ubuntu", "distroless", "gcr.io/distroless/*"],
+      "automerge": true,
+      "automergeType": "pr"
+    }
+  ],
+  "github-actions": {
+    "fileMatch": [".github/workflows/**/*.yml", ".github/workflows/**/*.yaml"]
+  },
+  "dockerfile": {
+    "fileMatch": ["**/Dockerfile", "**/Dockerfile.*"]
+  },
+  "prCreation": "not-pending",
+  "branchPrefix": "renovate/",
+  "commitMessagePrefix": "chore(deps): ",
+  "labels": ["dependencies", "renovate", "security"]
+}

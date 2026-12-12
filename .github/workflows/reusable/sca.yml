@@ -1,0 +1,184 @@
+name: SCA (Trivy + Syft/Grype)
+
+on:
+  workflow_call:
+    inputs:
+      scan-type:
+        description: 'Scan type (fs, image, repo)'
+        type: string
+        required: false
+        default: 'fs'
+      path:
+        description: 'Path to scan (for fs scan)'
+        type: string
+        required: false
+        default: '.'
+      image-ref:
+        description: 'Image reference (for image scan)'
+        type: string
+        required: false
+        default: ''
+      severity:
+        description: 'Severity threshold (LOW, MEDIUM, HIGH, CRITICAL)'
+        type: string
+        required: false
+        default: 'HIGH'
+      format:
+        description: 'Output format (table, json, sarif, cyclonedx, spdx)'
+        type: string
+        required: false
+        default: 'sarif'
+
+jobs:
+  trivy-fs:
+    name: Trivy Filesystem Scan
+    runs-on: ubuntu-latest
+    if: inputs.scan-type == 'fs'
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Trivy FS Scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: ${{ inputs.path }}
+          format: ${{ inputs.format }}
+          output: 'trivy-fs.sarif'
+          severity: ${{ inputs.severity }}
+          exit-code: '1'
+          vuln-type: 'os,library'
+          security-checks: 'vuln,config,secret,license'
+
+      - name: Upload Trivy FS SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+  trivy-image:
+    name: Trivy Image Scan
+    runs-on: ubuntu-latest
+    if: inputs.scan-type == 'image' && inputs.image-ref != ''
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    steps:
+      - name: Run Trivy Image Scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ inputs.image-ref }}
+          format: ${{ inputs.format }}
+          output: 'trivy-image.sarif'
+          severity: ${{ inputs.severity }}
+          exit-code: '1'
+          vuln-type: 'os,library'
+          security-checks: 'vuln,config,secret'
+
+      - name: Upload Trivy Image SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+  syft-sbom:
+    name: Syft SBOM Generation
+    runs-on: ubuntu-latest
+    if: inputs.scan-type != 'image' || inputs.image-ref == ''
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate SBOM (Syft)
+        uses: anchore/sbom-action@v0
+        with:
+          path: ${{ inputs.path }}
+          format: 'spdx-json'
+          output-file: sbom.spdx.json
+
+      - name: Generate SBOM (CycloneDX)
+        uses: anchore/sbom-action@v0
+        with:
+          path: ${{ inputs.path }}
+          format: 'cyclonedx-json'
+          output-file: sbom.cyclonedx.json
+
+      - name: Upload SBOM Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: |
+            sbom.spdx.json
+            sbom.cyclonedx.json
+          retention-days: 30
+
+  syft-image-sbom:
+    name: Syft Image SBOM
+    runs-on: ubuntu-latest
+    if: inputs.scan-type == 'image' && inputs.image-ref != ''
+    permissions:
+      contents: read
+    steps:
+      - name: Generate Image SBOM (Syft)
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ inputs.image-ref }}
+          format: 'spdx-json'
+          output-file: sbom-image.spdx.json
+
+      - name: Generate Image SBOM (CycloneDX)
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ inputs.image-ref }}
+          format: 'cyclonedx-json'
+          output-file: sbom-image.cyclonedx.json
+
+      - name: Upload Image SBOM Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-image
+          path: |
+            sbom-image.spdx.json
+            sbom-image.cyclonedx.json
+          retention-days: 30
+
+  grype:
+    name: Grype Vulnerability Scan (on SBOM)
+    runs-on: ubuntu-latest
+    needs: [syft-sbom]
+    if: inputs.scan-type != 'image'
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    steps:
+      - name: Download SBOM
+        uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: ./sbom
+
+      - name: Run Grype on SBOM
+        uses: anchore/grype-action@v1
+        with:
+          sbom: ./sbom/sbom.spdx.json
+          format: sarif
+          output: grype.sarif
+          severity: ${{ inputs.severity }}
+          fail-build: true
+
+      - name: Upload Grype SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: grype.sarif
+          category: grype

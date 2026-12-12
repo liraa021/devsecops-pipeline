@@ -1,0 +1,126 @@
+name: Policy-as-Code Gate (OPA/Rego + Kyverno)
+
+on:
+  workflow_call:
+    inputs:
+      policy-bundle:
+        description: 'URL to OPA policy bundle (.tar.gz)'
+        type: string
+        required: false
+        default: ''
+      policy-path:
+        description: 'Local path to policies'
+        type: string
+        required: false
+        default: 'policies'
+      input-data:
+        description: 'Path to input data (JSON/YAML) for policy evaluation'
+        type: string
+        required: false
+        default: ''
+      decision:
+        description: 'OPA decision to evaluate (e.g., data.kubernetes.admission.allow)'
+        type: string
+        required: false
+        default: 'data.kubernetes.admission.allow'
+      fail-on-deny:
+        description: 'Fail workflow if policy denies'
+        type: boolean
+        required: false
+        default: true
+      kyverno-test:
+        description: 'Run Kyverno policy tests'
+        type: boolean
+        required: false
+        default: true
+
+jobs:
+  opa-gate:
+    name: OPA Policy Evaluation
+    runs-on: ubuntu-latest
+    if: inputs.policy-bundle != '' || inputs.policy-path != ''
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup OPA
+        run: |
+          curl -sSL -o opa https://openpolicyagent.org/downloads/v0.68.0/opa_linux_amd64_static
+          chmod +x opa
+          sudo mv opa /usr/local/bin/
+
+      - name: Download Policy Bundle
+        if: inputs.policy-bundle != ''
+        run: |
+          curl -sSL ${{ inputs.policy-bundle }} -o bundle.tar.gz
+          tar -xzf bundle.tar.gz -C policies/
+
+      - name: Prepare Input Data
+        if: inputs.input-data != ''
+        run: |
+          # Se input-data é um arquivo, usa ele; se é JSON inline, escreve
+          if [[ "${{ inputs.input-data }}" == *.json ]] || [[ "${{ inputs.input-data }}" == *.yaml ]]; then
+            cp ${{ inputs.input-data }} input.json
+          else
+            echo '${{ inputs.input-data }}' > input.json
+          fi
+
+      - name: Evaluate Policy
+        id: opa
+        run: |
+          if [ -f "input.json" ]; then
+            RESULT=$(opa eval --data policies/ --input input.json "${{ inputs.decision }}" --format json)
+          else
+            # Para Kubernetes resources, usa kubectl para gerar input
+            kubectl get all -A -o json > input.json 2>/dev/null || echo '{}' > input.json
+            RESULT=$(opa eval --data policies/ --input input.json "${{ inputs.decision }}" --format json)
+          fi
+          
+          echo "result=$RESULT" >> $GITHUB_OUTPUT
+          
+          # Extrai decisão
+          DECISION=$(echo "$RESULT" | jq -r '.result[0].expressions[0].value')
+          echo "decision=$DECISION" >> $GITHUB_OUTPUT
+
+      - name: Policy Gate Decision
+        if: inputs.fail-on-deny == true
+        run: |
+          DECISION="${{ steps.opa.outputs.decision }}"
+          if [ "$DECISION" != "true" ] && [ "$DECISION" != "[]" ]; then
+            echo "::error::Policy denied: ${{ inputs.decision }} = $DECISION"
+            exit 1
+          fi
+          echo "Policy allowed: ${{ inputs.decision }} = $DECISION"
+
+  kyverno-test:
+    name: Kyverno Policy Tests
+    runs-on: ubuntu-latest
+    if: inputs.kyverno-test == true
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Kyverno CLI
+        run: |
+          curl -sSL "https://github.com/kyverno/kyverno/releases/download/v1.11.3/kyverno-cli_v1.11.3_linux_x86_64.tar.gz" | tar xz
+          sudo mv kyverno /usr/local/bin/
+
+      - name: Test Kyverno Policies
+        run: |
+          if [ -d "policies/kyverno" ]; then
+            kyverno test policies/kyverno/ || exit 1
+          fi
+
+      - name: Validate Kyverno Policies (Syntax)
+        run: |
+          if [ -d "policies/kyverno" ]; then
+            find policies/kyverno -name "*.yaml" -exec kyverno apply --dry-run -f {} \; || exit 1
+          fi

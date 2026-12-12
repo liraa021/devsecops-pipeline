@@ -1,0 +1,108 @@
+name: DAST (OWASP ZAP)
+
+on:
+  workflow_call:
+    inputs:
+      target-url:
+        description: 'Target URL to scan'
+        type: string
+        required: true
+      scan-type:
+        description: 'Scan type (baseline, full, api)'
+        type: string
+        required: false
+        default: 'baseline'
+      auth-script:
+        description: 'Path to ZAP authentication script (.js)'
+        type: string
+        required: false
+        default: ''
+      context-file:
+        description: 'Path to ZAP context file (.context)'
+        type: string
+        required: false
+        default: ''
+      fail-on-severity:
+        description: 'Fail on severity (low, medium, high)'
+        type: string
+        required: false
+        default: 'high'
+      max-duration:
+        description: 'Maximum scan duration in minutes'
+        type: string
+        required: false
+        default: '30'
+
+jobs:
+  zap-scan:
+    name: OWASP ZAP Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    timeout-minutes: ${{ inputs.max-duration }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: ZAP Baseline Scan
+        if: inputs.scan-type == 'baseline'
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: ${{ inputs.target-url }}
+          fail_action: ${{ inputs.fail-on-severity }}
+          rules_file_name: '.zap/rules.tsv'
+          cmd_options: '-a'
+
+      - name: ZAP Full Scan
+        if: inputs.scan-type == 'full'
+        uses: zaproxy/action-full-scan@v0.12.0
+        with:
+          target: ${{ inputs.target-url }}
+          fail_action: ${{ inputs.fail-on-severity }}
+          rules_file_name: '.zap/rules.tsv'
+          cmd_options: '-a -m 10'
+
+      - name: ZAP API Scan
+        if: inputs.scan-type == 'api'
+        uses: zaproxy/action-api-scan@v0.12.0
+        with:
+          target: ${{ inputs.target-url }}
+          fail_action: ${{ inputs.fail-on-severity }}
+          openapi: '${{ inputs.target-url }}/openapi.json'
+
+      - name: ZAP Authenticated Scan (Baseline)
+        if: inputs.scan-type == 'baseline' && inputs.auth-script != ''
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: ${{ inputs.target-url }}
+          fail_action: ${{ inputs.fail-on-severity }}
+          script: ${{ inputs.auth-script }}
+          cmd_options: '-a'
+
+      - name: Upload ZAP Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-report
+          path: |
+            zap-report.html
+            zap-report.md
+          retention-days: 30
+
+      - name: Convert ZAP to SARIF
+        if: always()
+        run: |
+          # Instala zap2sarif se necessário
+          if ! command -v zap2sarif &> /dev/null; then
+            go install github.com/owasp-zap/zap2sarif@latest
+          fi
+          zap2sarif -i zap-report.html -o zap.sarif || true
+
+      - name: Upload ZAP SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: zap.sarif
+          category: zap-dast

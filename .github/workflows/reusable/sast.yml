@@ -1,0 +1,80 @@
+name: SAST (Semgrep + CodeQL)
+
+on:
+  workflow_call:
+    inputs:
+      languages:
+        description: 'Languages to scan (JSON array)'
+        type: string
+        required: false
+        default: '["javascript", "typescript", "python", "go", "java", "terraform", "yaml", "dockerfile"]'
+      config-file:
+        description: 'Semgrep config file (e.g., p/security-audit, p/secrets, auto)'
+        type: string
+        required: false
+        default: 'auto'
+      severity-threshold:
+        description: 'Minimum severity to fail (info, low, medium, high, critical)'
+        type: string
+        required: false
+        default: 'high'
+      semgrep-rules:
+        description: 'Additional Semgrep rules (URL or local path)'
+        type: string
+        required: false
+        default: ''
+
+jobs:
+  semgrep:
+    name: Semgrep SAST
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Semgrep
+        uses: returntocorp/semgrep-action@v1
+        with:
+          config: ${{ inputs.config-file }}
+          generateSarif: true
+          sarifOutputFile: semgrep.sarif
+          publish: true
+          auditOn: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Upload Semgrep SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  codeql:
+    name: CodeQL Analysis
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJson(inputs.languages) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended,security-and-quality
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
+          upload: true
