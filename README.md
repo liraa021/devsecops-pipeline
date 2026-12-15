@@ -1,305 +1,219 @@
-# DevSecOps Pipeline — GitHub Actions Reusable Workflows
+# DevSecOps Pipeline
 
-[![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI/CD-2088FF?logo=github-actions&logoColor=white)]()
-[![Semgrep](https://img.shields.io/badge/Semgrep-SAST-00C853?logo=semgrep&logoColor=white)]()
-[![Checkov](https://img.shields.io/badge/Checkov-IaC_Security-FF6B35?logo=checkov&logoColor=white)]()
-[![Trivy](https://img.shields.io/badge/Trivy-Container_Security-1904DA?logo=trivy&logoColor=white)]()
-[![OWASP ZAP](https://img.shields.io/badge/OWASP_ZAP-DAST-FF6F00?logo=owasp&logoColor=white)]()
-[![OPA](https://img.shields.io/badge/OPA_Policy-As_Code-6B46C1?logo=open-policy-agent&logoColor=white)]()
-[![Cosign](https://img.shields.io/badge/Cosign-Sign_Verify-000000?logo=cosign&logoColor=white)]()
-[![Syft](https://img.shields.io/badge/Syft-SBOM-FF6F00?logo=syft&logoColor=white)]()
+[![GitHub Actions](https://github.com/liraa021/devsecops-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/liraa021/devsecops-pipeline/actions)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Renovate](https://img.shields.io/badge/Renovate-enabled-brightgreen)](https://renovatebot.com)
 
-> **Pipeline DevSecOps completa e reutilizável** — SAST (Semgrep, CodeQL), SAST IaC (Checkov, tfsec, KICS), SCA (Trivy, Syft/Grype), Container (Trivy, Cosign sign/verify/attest), DAST (OWASP ZAP), SBOM (SPDX/CycloneDX), Policy-as-Code (OPA/Rego, Kyverno), Dependency Review, Artifact Attestations. **Shift-left real**: falha no PR, não no deploy.
+**Reusable GitHub Actions workflows for DevSecOps: SAST, IaC Security, SCA, Container Security, DAST, Policy-as-Code, Dependency Review.**
 
----
+A comprehensive, modular DevSecOps pipeline template designed for GitHub Actions with reusable workflows that can be composed into any CI/CD pipeline.
 
-## 🏗️ Arquitetura da Pipeline
+## ✨ Features
 
-```mermaid
-graph LR
-    subgraph PR[Pull Request]
-        SAST[SAST<br/>Semgrep + CodeQL]
-        IAC[SAST IaC<br/>Checkov + tfsec + KICS]
-        SCA[SCA<br/>Trivy + Syft/Grype]
-        DEP[Dependency<br/>Review]
-        POL[Policy-as-Code<br/>OPA/Rego + Kyverno]
-    end
-    
-    subgraph BUILD[Build & Test]
-        UNIT[Unit Tests]
-        INTEG[Integration Tests]
-        CONTAINER[Container Build<br/>Docker/Buildpacks]
-        TRIVY_IMG[Trivy Image Scan]
-        COSIGN[Cosign Sign<br/>+ SBOM Attest]
-    end
-    
-    subgraph STAGING[Staging Deploy]
-        DEPLOY[Deploy to Staging]
-        DAST[DAST<br/>OWASP ZAP]
-        SMOKE[Smoke Tests]
-        CHAOS[Chaos Engineering<br/>Litmus]
-    end
-    
-    subgraph PROD[Production Deploy]
-        APPROVE[Manual Approval]
-        DEPLOY_PROD[Deploy to Prod]
-        VERIFY[Cosign Verify<br/>+ Policy Check]
-        MONITOR[Post-Deploy<br/>Monitoring]
-    end
-    
-    PR -->|Pass| BUILD
-    BUILD -->|Pass| STAGING
-    STAGING -->|Pass| PROD
-    
-    COSIGN -.->|Attestation| VERIFY
-    POL -.->|Gate| STAGING
-    POL -.->|Gate| PROD
-```
+| Category | Workflow | Description |
+|---|---|---|
+| **SAST** | `sast.yml` | CodeQL, Semgrep, Bandit, Gosec - multi-language static analysis |
+| **IaC Security** | `iac-security.yml` | tfsec, Checkov, TFLint, KICS - Terraform, CloudFormation, ARM, K8s manifests |
+| **SCA** | `sca.yml` | Syft + Grype + OPA - SBOM generation, vulnerability scanning, policy gates |
+| **Container Security** | `container-security.yml` | Trivy, Hadolint, Cosign - image scanning, signing, attestation |
+| **DAST** | `dast.yml` | OWASP ZAP, Nuclei - dynamic application security testing |
+| **Policy-as-Code** | `policy-gate.yml` | OPA/Rego policies for admission control, compliance |
+| **Dependency Review** | `dependency-review.yml` | GitHub native dependency vulnerability detection |
 
----
+## 🚀 Quick Start
 
-## 📦 Workflows Reutilizáveis (`.github/workflows/reusable/`)
+### 1. Use in Your Repository
 
-| Workflow | Descrição | Inputs Principais |
-|----------|-----------|-------------------|
-| `sast.yml` | SAST com Semgrep + CodeQL (multi-lang) | `languages`, `config-file`, `severity-threshold` |
-| `iac-security.yml` | IaC Security: Checkov, tfsec, KICS, Terrascan | `framework`, `skip-checks`, `fail-threshold` |
-| `sca.yml` | SCA: Trivy FS, Syft SBOM, Grype vuln | `scan-type`, `severity`, `format` |
-| `container-security.yml` | Container: Trivy image, Cosign sign/verify/attest, SBOM | `image-ref`, `registry`, `attest-sbom` |
-| `dast.yml` | DAST: OWASP ZAP Baseline/Full Scan | `target-url`, `scan-type`, `auth-script` |
-| `policy-gate.yml` | Policy-as-Code: OPA/Rego + Kyverno | `policy-bundle`, `input-data`, `decision` |
-| `dependency-review.yml` | Dependency Review (GitHub native) | `fail-on-severity`, `allow-ghsas` |
-| `release.yml` | Release: Version bump, changelog, tag, SBOM attest | `version-type`, `sign-artifacts` |
+Create `.github/workflows/security.yml`:
 
----
-
-## 🚀 Como Usar
-
-### 1. Referenciar no seu repo (`.github/workflows/ci.yml`)
 ```yaml
-name: CI/CD
+name: Security Pipeline
 
 on:
+  push:
+    branches: [main, develop]
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
-  release:
-    types: [published]
+  schedule:
+    - cron: '0 2 * * 1'  # Weekly Monday 2AM
 
 jobs:
-  # ===== PR VALIDATION =====
   sast:
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/sast.yml@main
-    with:
-      languages: '["javascript", "typescript", "python", "go", "java", "terraform", "yaml"]'
-      severity-threshold: 'high'
+    uses: liraa021/devsecops-pipeline/.github/workflows/sast.yml@main
+    secrets: inherit
 
   iac-security:
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/iac-security.yml@main
+    uses: liraa021/devsecops-pipeline/.github/workflows/iac-security.yml@main
+    secrets: inherit
     with:
-      framework: 'terraform'
-      fail-threshold: 'HIGH'
+      terraform-version: '1.9'
 
   sca:
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/sca.yml@main
+    uses: liraa021/devsecops-pipeline/.github/workflows/sca.yml@main
+    secrets: inherit
     with:
-      scan-type: 'fs'
-      severity: 'high'
-
-  dependency-review:
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/dependency-review.yml@main
-    with:
-      fail-on-severity: 'high'
-
-  policy-gate:
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/policy-gate.yml@main
-    with:
-      policy-bundle: 'https://github.com/liraa021/devsecops-pipeline/releases/download/policies/bundle.tar.gz'
-
-  # ===== BUILD (após PR checks pass) =====
-  build-and-test:
-    needs: [sast, iac-security, sca, dependency-review, policy-gate]
-    if: github.event_name == 'push' || github.event.pull_request.merged == true
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/build.yml@main
-    with:
-      builder: 'docker'
-      dockerfile: 'Dockerfile'
-      run-tests: 'true'
+      severity-threshold: critical
+      fail-on-critical: true
 
   container-security:
-    needs: [build-and-test]
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/container-security.yml@main
+    uses: liraa021/devsecops-pipeline/.github/workflows/container-security.yml@main
+    secrets: inherit
     with:
-      image-ref: '${{ needs.build-and-test.outputs.image-ref }}'
-      registry: 'ghcr.io'
-      attest-sbom: 'true'
-    secrets:
-      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
-      COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
-
-  # ===== STAGING DEPLOY =====
-  deploy-staging:
-    needs: [container-security]
-    if: github.ref == 'refs/heads/main'
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/deploy.yml@main
-    with:
-      environment: 'staging'
-      cluster: 'staging-eks'
-      namespace: 'staging'
-    secrets:
-      KUBECONFIG: ${{ secrets.STAGING_KUBECONFIG }}
+      image-name: myapp
+      registry: ghcr.io
 
   dast:
-    needs: [deploy-staging]
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/dast.yml@main
+    uses: liraa021/devsecops-pipeline/.github/workflows/dast.yml@main
+    secrets: inherit
     with:
-      target-url: 'https://staging.example.com'
-      scan-type: 'baseline'
+      target-url: https://staging.myapp.com
 
-  # ===== PRODUCTION DEPLOY =====
-  deploy-prod:
-    needs: [deploy-staging, dast]
-    if: github.event_name == 'release'
-    environment: production
-    uses: liraa021/devsecops-pipeline/.github/workflows/reusable/deploy.yml@main
+  policy-gate:
+    uses: liraa021/devsecops-pipeline/.github/workflows/policy-gate.yml@main
+    secrets: inherit
     with:
-      environment: 'production'
-      cluster: 'prod-eks'
-      namespace: 'production'
-    secrets:
-      KUBECONFIG: ${{ secrets.PROD_KUBECONFIG }}
+      policy-bundle: policies/
 ```
 
-### 2. Secrets Necessários (Settings → Secrets → Actions)
-| Secret | Descrição | Obrigatório? |
-|--------|-----------|--------------|
-| `COSIGN_PRIVATE_KEY` | Chave privada Cosign (PEM) para assinar imagens | Sim (se `attest-sbom: true`) |
-| `COSIGN_PASSWORD` | Senha da chave privada Cosign | Sim |
-| `GHCR_TOKEN` / `GITHUB_TOKEN` | Push para GHCR (auto com `GITHUB_TOKEN`) | Auto |
-| `KUBECONFIG_*` | Kubeconfig codificado em base64 para cada cluster | Sim (deploy) |
-| `SLACK_WEBHOOK_URL` | Notificações de falha/sucesso | Opcional |
-| `JIRA_TOKEN` | Criação de issues para vulnerabilidades críticas | Opcional |
+### 2. Configure Policies (Optional)
 
----
+Customize `policies/` for your requirements:
 
-## 📋 Detalhes dos Scanners
+```rego
+# policies/compliance.rego
+package devsecops.policy
 
-### SAST — Semgrep + CodeQL
-```yaml
-# Semgrep: Regras customizadas + community (p/security-audit, p/secrets, p/ci)
-# CodeQL: Queries padrão + custom (codeql/config.yml)
-# Output: SARIF → GitHub Security tab + PR annotations
+# Require MFA for all IAM users
+deny[msg] {
+    input.resource.aws_iam_user
+    not input.resource.aws_iam_user.mfa_enabled
+    msg := "IAM user without MFA"
+}
+
+# Require encryption for all S3 buckets
+deny[msg] {
+    input.resource.aws_s3_bucket
+    not input.resource.aws_s3_bucket.server_side_encryption_configuration
+    msg := "S3 bucket without encryption"
+}
 ```
 
-### SAST IaC — Checkov + tfsec + KICS
-```yaml
-# Checkov: 2000+ checks (AWS, Azure, GCP, K8s, Terraform, CloudFormation, ARM, Helm)
-# tfsec: Focus Terraform, static analysis
-# KICS: 5000+ queries, multi-IaC, custom queries
-# Output: SARIF + JUnit + JSON
-# Fail threshold: HIGH (configurável)
+## 📋 Pipeline Architecture
+
+```
+┌─────────────┐    ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
+│   Source    │───▶│   SAST      │───▶│   IaC       │───▶│   SCA       │
+│   Code      │    │   (CodeQL,  │    │   Security  │    │   (Syft+    │
+└─────────────┘    │  Semgrep)   │    │  (tfsec,    │    │   Grype)    │
+                   └─────────────┘    │  Checkov)   │    └─────────────┘
+                        │                    │                 │
+                        ▼                    ▼                 ▼
+                   ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
+                   │  Container  │    │   DAST      │    │   Policy    │
+                   │  Security   │    │  (ZAP,      │    │   Gate      │
+                   │ (Trivy,     │    │  Nuclei)    │    │  (OPA)      │
+                   │  Cosign)    │    └─────────────┘    └─────────────┘
+                   └─────────────┘
+                        │
+                        ▼
+               ┌─────────────────┐
+               │  Unified Report │
+               │  (SARIF + MD)   │
+               └─────────────────┘
 ```
 
-### SCA — Trivy + Syft/Grype
-```yaml
-# Trivy FS: Vuln + Misconfig + Secrets + Licenses (filesystem)
-# Syft: SBOM (SPDX 2.3, CycloneDX 1.5) — packages, files, licenses
-# Grype: Vuln matching no SBOM (não re-scan)
-# Output: SBOM (SPDX/CycloneDX) + SARIF + Table
+## 📁 Project Structure
+
+```
+devsecops-pipeline/
+├── .github/
+│   └── workflows/
+│       ├── ci.yml              # CI for the pipeline itself
+│       ├── sast.yml            # SAST reusable workflow
+│       ├── iac-security.yml    # IaC security reusable workflow
+│       ├── sca.yml             # SCA reusable workflow
+│       ├── container-security.yml
+│       ├── dast.yml
+│       ├── policy-gate.yml
+│       └── dependency-review.yml
+├── docs/
+│   ├── architecture-decisions/
+│   └── runbooks/
+├── policies/
+│   ├── opa/
+│   │   ├── compliance.rego
+│   │   ├── kubernetes.rego
+│   │   └── terraform.rego
+│   └── semgrep/
+├── rules/
+│   └── semgrep/
+├── scripts/
+│   └── zap/
+├── test/
+├── renovate.json
+└── README.md
 ```
 
-### Container — Trivy Image + Cosign
-```yaml
-# Trivy Image: OS packages, language packages, IaC files in image, secrets
-# Cosign: Sign (keyless OIDC ou key), Verify (policy), Attest (SBOM, provenance)
-# Sigstore: Transparency log (Rekor) — audit trail imutável
-# SBOM Attestation: In-toto predicate + Cosign signature
-```
+## 🛡️ Default Policies
 
-### DAST — OWASP ZAP
-```yaml
-# Baseline: Passive scan + active safe (rápido, CI-friendly)
-# Full: Active scan completo (lento, agendado)
-# Auth: Script de login (form, bearer, oauth)
-# Output: HTML report + SARIF + Alert summary
-```
+| Policy | Tool | Description |
+|---|---|---|
+| `compliance.rego` | OPA | CIS, PCI-DSS, LGPD compliance rules |
+| `kubernetes.rego` | OPA | Pod security, network policies, RBAC |
+| `terraform.rego` | OPA | Terraform best practices, security |
+| `semgrep/rules` | Semgrep | Custom language-specific rules |
 
-### Policy-as-Code — OPA/Rego + Kyverno
-```yaml
-# OPA: Rego policies compiladas em bundle (.tar.gz)
-# Decisão: allow/deny/warn baseada em input (K8s resources, TF plan, etc)
-# Kyverno: Native K8s policies (validate, mutate, generate, verifyImages)
-# Integração: Admission controller (Kyverno) + CLI gate (OPA)
-```
+## 🔧 Configuration Inputs (per workflow)
 
----
+| Input | Description | Default |
+|---|---|---|
+| `severity-threshold` | Minimum severity to fail | `critical` |
+| `fail-on-critical` | Fail on critical findings | `true` |
+| `policy-bundle` | Path to OPA policies | `policies/opa/` |
+| `sarif-upload` | Upload SARIF to Security tab | `true` |
+| `comment-on-pr` | Comment findings on PR | `true` |
 
-## 🛡️ Supply Chain Security (SLSA Level 3 Ready)
+## 📊 Output Artifacts
 
-| Controle | Implementação |
-|----------|---------------|
-| **Source Integrity** | Branch protection + signed commits + 2FA |
-| **Build Integrity** | GitHub Actions (isolated runners), provenance (SLSA Provenance) |
-| **Artifact Integrity** | Cosign sign + SBOM attest + Rekor transparency log |
-| **Policy Enforcement** | Kyverno (verifyImages, sigstore) + OPA gate em deploy |
-| **Dependency Trust** | Renovate + Dependabot + Dependency Review + allowlists |
-| **Vuln Response** | Trivy Operator (cluster scan), auto-issue Jira, SLA por severidade |
+| Artifact | Format | Retention |
+|---|---|---|
+| SAST Results | SARIF, JSON | 90 days |
+| IaC Scan Results | SARIF, JSON | 90 days |
+| SBOM | SPDX, CycloneDX | 90 days |
+| Vulnerability Reports | SARIF, Table | 90 days |
+| Policy Reports | JSON, Markdown | 90 days |
+| Container Scan Results | SARIF, JSON | 90 days |
 
----
+## 🔐 Secrets Required
 
-## 📊 Métricas & Dashboards
+| Secret | Required For |
+|---|---|
+| `GITHUB_TOKEN` | Auto-provided (SARIF, PR comments) |
+| `CODEQL_TOKEN` | CodeQL analysis (optional) |
+| `COSIGN_PRIVATE_KEY` | Container signing (optional) |
+| `COSIGN_PASSWORD` | Encrypted key password (optional) |
 
-- **GitHub Security Tab**: Code scanning alerts, Dependabot alerts, Secret scanning
-- **Custom Dashboard** (Grafana): Build success rate, vuln count by severity, MTTR, deployment frequency
-- **SLSA Level**: Verificação via `slsa-verifier` no workflow de release
+## 🏷️ GitHub Topics
 
----
+`devsecops`, `security`, `sast`, `iac`, `sca`, `container-security`, `dast`, `opa`, `github-actions`, `ci-cd`, `compliance`, `supply-chain-security`
 
-## 🧪 Testes da Pipeline
+## 📄 License
 
-```bash
-# Testa workflows localmente com act (needs Docker)
-act pull_request -W .github/workflows/ci.yml -s GITHUB_TOKEN=xxx
+MIT License - see [LICENSE](LICENSE) for details.
 
-# Valida sintaxe YAML
-yamllint .github/workflows/
+## 👤 Author
 
-# Testa policies OPA
-opa test policies/ -v
+**Rodrigo Lira** — Cloud Engineer | Platform Engineer | SRE
+- LinkedIn: [linkedin.com/in/liraa021](https://linkedin.com/in/liraa021)
+- Email: rodrigolira94@gmail.com
+- GitHub: [@liraa021](https://github.com/liraa021)
 
-# Testa rules Kyverno
-kyverno test policies/kyverno/
-```
+## 🙏 Acknowledgments
 
----
-
-## 📚 Documentação
-
-- [Architecture Decisions](docs/architecture-decisions/)
-- [Policy Library](policies/)
-- [Custom Semgrep Rules](rules/semgrep/)
-- [ZAP Scripts](scripts/zap/)
-- [Runbooks](docs/runbooks/)
-
----
-
-## 🤝 Contribuindo
-
-```bash
-# 1. Adiciona workflow reutilizável em .github/workflows/reusable/
-# 2. Inclui testes em test/
-# 3. Atualiza documentação
-# 4. PR com descrição + exemplo de uso
-```
-
----
-
-## 📄 Licença
-
-MIT — veja [LICENSE](LICENSE).
-
----
-
-> **Mantido por [Rodrigo Lira](https://github.com/liraa021)** — Cloud DevSecOps Engineer.  
-> *Issues e PRs bem-vindos. Para dúvidas de segurança, abra Discussion ou reporte via Security Advisory.*
+- [CodeQL](https://codeql.github.com/) — Semantic code analysis
+- [Semgrep](https://semgrep.dev/) — Fast static analysis
+- [tfsec](https://github.com/aquasecurity/tfsec) — Terraform security
+- [Checkov](https://www.checkov.io/) — IaC scanning
+- [Trivy](https://github.com/aquasecurity/trivy) — Vulnerability scanner
+- [OPA](https://www.openpolicyagent.org/) — Policy engine
+- [Cosign](https://github.com/sigstore/cosign) — Container signing
